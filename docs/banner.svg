@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="RevisionTrack banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="0.6" stop-color="#111c3a"/>
+      <stop offset="1" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a855f7" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="300" rx="24" fill="url(#bg)"/>
+  <circle cx="1080" cy="40" r="220" fill="url(#glow)"/>
+  <circle cx="140" cy="280" r="160" fill="url(#glow)" opacity="0.5"/>
+
+  <rect x="64" y="96" width="108" height="108" rx="28" fill="url(#accent)"/>
+  <text x="118" y="170" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="62" font-weight="700" fill="#ffffff">R</text>
+
+  <text x="204" y="148" font-family="Segoe UI, Arial, sans-serif" font-size="52" font-weight="700" fill="#f8fafc">RevisionTrack</text>
+  <text x="206" y="190" font-family="Segoe UI, Arial, sans-serif" font-size="23" fill="#94a3b8">Spaced repetition study &amp; task manager</text>
+  <text x="206" y="226" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#818cf8">Recall sessions · Streaks · Cloud sync · Import / Export</text>
+
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">
+    <rect x="820" y="118" width="58" height="40" rx="12" fill="#6366f1" opacity="0.18" stroke="#6366f1" stroke-opacity="0.5"/>
+    <text x="849" y="144" text-anchor="middle" fill="#c7d2fe">1d</text>
+    <rect x="890" y="118" width="58" height="40" rx="12" fill="#6366f1" opacity="0.18" stroke="#6366f1" stroke-opacity="0.5"/>
+    <text x="919" y="144" text-anchor="middle" fill="#c7d2fe">3d</text>
+    <rect x="960" y="118" width="58" height="40" rx="12" fill="#6366f1" opacity="0.18" stroke="#6366f1" stroke-opacity="0.5"/>
+    <text x="989" y="144" text-anchor="middle" fill="#c7d2fe">7d</text>
+    <rect x="1030" y="118" width="58" height="40" rx="12" fill="#a855f7" opacity="0.2" stroke="#a855f7" stroke-opacity="0.55"/>
+    <text x="1059" y="144" text-anchor="middle" fill="#e9d5ff">21d</text>
+    <rect x="1100" y="118" width="58" height="40" rx="12" fill="#a855f7" opacity="0.2" stroke="#a855f7" stroke-opacity="0.55"/>
+    <text x="1129" y="144" text-anchor="middle" fill="#e9d5ff">30d</text>
+  </g>
+
+  <g fill="#334155">
+    <rect x="820" y="182" width="338" height="10" rx="5"/>
+    <rect x="820" y="202" width="250" height="10" rx="5"/>
+    <rect x="820" y="222" width="290" height="10" rx="5"/>
+  </g>
+  <rect x="820" y="182" width="220" height="10" rx="5" fill="url(#accent)"/>
+  <rect x="820" y="202" width="150" height="10" rx="5" fill="#10b981"/>
+</svg>
