@@ -115,7 +115,9 @@
             pendingLocal: [],
             fs: null,
             db: null,
-            collectionRef: null
+            collectionRef: null,
+            unsubscribe: null,
+            writeQueue: []
         };
 
         function userStorageKey(uid) {
@@ -283,13 +285,22 @@
             else enterLocalMode();
         }
 
+        function stopCloudListener() {
+            if (sync.unsubscribe) {
+                try { sync.unsubscribe(); } catch (e) { /* ignore */ }
+                sync.unsubscribe = null;
+            }
+        }
+
         function enterLocalMode() {
             sync.gen++;
+            stopCloudListener();
             sync.mode = 'local';
             sync.uid = null;
             sync.loading = false;
             sync.remoteEmpty = false;
             sync.pendingLocal = [];
+            sync.writeQueue = [];
             sync.fs = null;
             sync.db = null;
             sync.collectionRef = null;
@@ -305,11 +316,13 @@
             if (sync.mode === 'cloud' && sync.uid === uid && (sync.fs || sync.loading)) return;
 
             const token = ++sync.gen;
+            stopCloudListener();
             sync.mode = 'cloud';
             sync.uid = uid;
             sync.loading = true;
             sync.remoteEmpty = false;
             sync.pendingLocal = [];
+            sync.writeQueue = [];
             sync.fs = null;
             sync.db = null;
             sync.collectionRef = null;
@@ -334,32 +347,77 @@
 
                 const db = fs.getFirestore(ready.app);
                 const collectionRef = fs.collection(db, 'users', uid, 'topics');
-                const snap = await fs.getDocs(collectionRef);
-                if (token !== sync.gen) return;
 
                 sync.fs = fs;
                 sync.db = db;
                 sync.collectionRef = collectionRef;
+                sync.loading = false;
 
-                if (!snap.empty) {
-                    const cloudTopics = snap.docs.map((d) => normalizeCloudTopic(d.id, d.data()));
-                    const cloudIds = new Set(cloudTopics.map((t) => String(t.id)));
-                    sync.pendingLocal = (localFallback || []).filter((t) => !cloudIds.has(String(t.id)));
-                    topics = cloudTopics;
+                // Flush any edits made while the SDK was still loading.
+                flushWriteQueue();
+
+                // Live listener keeps every signed-in device in sync automatically.
+                let isFirstSnapshot = true;
+                sync.unsubscribe = fs.onSnapshot(collectionRef, (snapshot) => {
+                    if (token !== sync.gen) return;
+                    // Skip local echoes until the server acknowledges our writes.
+                    if (snapshot.metadata && snapshot.metadata.hasPendingWrites) return;
+
+                    if (isFirstSnapshot) {
+                        isFirstSnapshot = false;
+                        const seed = (localFallback || []).filter((t) => t && t.id != null);
+
+                        if (snapshot.empty) {
+                            // Nothing in the cloud yet - upload local topics automatically.
+                            if (seed.length > 0) {
+                                topics = seed;
+                                saveToLocalStorage();
+                                renderAll();
+                                setSyncStatus('Uploading local topics to cloud...');
+                                pushTopicsToCloud()
+                                    .then(() => {
+                                        setSyncStatus(
+                                            `Saved ${topics.length} topic${topics.length === 1 ? '' : 's'} to cloud.`,
+                                            'ok'
+                                        );
+                                    })
+                                    .catch((err) => {
+                                        console.warn('Auto cloud save failed; saved locally.', err);
+                                        setSyncStatus('Cloud save failed - saved locally.', 'error');
+                                    });
+                                return;
+                            }
+                        } else {
+                            // Cloud has data - keep any local-only topics by uploading them too.
+                            const cloudIds = new Set(snapshot.docs.map((d) => d.id));
+                            const extras = seed.filter((t) => !cloudIds.has(String(t.id)));
+                            extras.forEach((topic) => {
+                                try {
+                                    const ref = fs.doc(db, 'users', uid, 'topics', String(topic.id));
+                                    fs.setDoc(ref, cloudTopicData(topic), { merge: true }).catch(() => { });
+                                } catch (e) { /* ignore */ }
+                            });
+                        }
+                    }
+
+                    const remoteTopics = snapshot.docs.map((d) => normalizeCloudTopic(d.id, d.data()));
+                    topics = remoteTopics;
                     saveToLocalStorage();
                     renderAll();
+                    sync.remoteEmpty = false;
+                    sync.pendingLocal = [];
                     setSyncStatus(
-                        sync.pendingLocal.length > 0
-                            ? `Loaded ${cloudTopics.length} cloud topic${cloudTopics.length === 1 ? '' : 's'}. Local topics are ready to sync.`
-                            : `Synced ${cloudTopics.length} topic${cloudTopics.length === 1 ? '' : 's'} from cloud.`,
+                        remoteTopics.length > 0
+                            ? `Synced ${remoteTopics.length} topic${remoteTopics.length === 1 ? '' : 's'} with cloud.`
+                            : 'Cloud is empty.',
                         'ok'
                     );
-                } else {
-                    sync.remoteEmpty = true;
-                    sync.pendingLocal = localFallback || [];
-                    saveToLocalStorage();
-                    setSyncStatus('Cloud is empty. Use "Sync to Cloud" to upload your local topics.');
-                }
+                    updateCloudButton();
+                }, (err) => {
+                    if (token !== sync.gen) return;
+                    console.warn('Cloud listener failed.', err);
+                    setSyncStatus('Cloud sync paused - saved locally.', 'error');
+                });
             } catch (err) {
                 if (token !== sync.gen) return;
                 console.warn('Cloud sync unavailable; using local data.', err);
@@ -399,31 +457,83 @@
             };
         }
 
+        function queueTopicWrite(topic) {
+            if (!topic) return;
+            sync.writeQueue = sync.writeQueue.filter(
+                (w) => String(w.type === 'set' ? w.topic.id : w.id) !== String(topic.id)
+            );
+            sync.writeQueue.push({ type: 'set', topic: { ...topic } });
+        }
+
+        function queueTopicDelete(id) {
+            sync.writeQueue = sync.writeQueue.filter(
+                (w) => String(w.type === 'set' ? w.topic.id : w.id) !== String(id)
+            );
+            sync.writeQueue.push({ type: 'delete', id: String(id) });
+        }
+
+        function flushWriteQueue() {
+            if (!sync.fs || sync.mode !== 'cloud' || sync.writeQueue.length === 0) return;
+            const queued = sync.writeQueue.slice();
+            sync.writeQueue = [];
+            queued.forEach((item) => {
+                try {
+                    const id = String(item.type === 'set' ? item.topic.id : item.id);
+                    const ref = sync.fs.doc(sync.db, 'users', sync.uid, 'topics', id);
+                    if (item.type === 'set') {
+                        sync.fs.setDoc(ref, cloudTopicData(item.topic), { merge: true })
+                            .catch(() => queueTopicWrite(item.topic));
+                    } else {
+                        sync.fs.deleteDoc(ref).catch(() => queueTopicDelete(item.id));
+                    }
+                } catch (e) {
+                    if (item.type === 'set') queueTopicWrite(item.topic);
+                    else queueTopicDelete(item.id);
+                }
+            });
+        }
+
         function cloudUpsert(topic) {
-            if (sync.mode !== 'cloud' || !sync.fs || !topic) return;
+            if (sync.mode !== 'cloud' || !topic) return;
+            if (!sync.fs) {
+                queueTopicWrite(topic);
+                updateCloudButton();
+                return;
+            }
             try {
                 const ref = sync.fs.doc(sync.db, 'users', sync.uid, 'topics', String(topic.id));
                 sync.fs.setDoc(ref, cloudTopicData(topic), { merge: true })
                     .then(() => setSyncStatus('Saved to cloud.', 'ok'))
                     .catch((err) => {
                         console.warn('Cloud save failed; saved locally.', err);
-                        setSyncStatus('Cloud save failed - saved locally.', 'error');
+                        queueTopicWrite(topic);
+                        setSyncStatus('Cloud save failed - will retry.', 'error');
                     });
             } catch (err) {
                 console.warn('Cloud save failed; saved locally.', err);
+                queueTopicWrite(topic);
             }
         }
 
         function cloudDelete(id) {
-            if (sync.mode !== 'cloud' || !sync.fs) return;
+            if (sync.mode !== 'cloud') return;
+            if (!sync.fs) {
+                queueTopicDelete(id);
+                updateCloudButton();
+                return;
+            }
             try {
                 const ref = sync.fs.doc(sync.db, 'users', sync.uid, 'topics', String(id));
-                sync.fs.deleteDoc(ref).catch((err) => {
-                    console.warn('Cloud delete failed; removed locally.', err);
-                    setSyncStatus('Cloud delete failed - removed locally.', 'error');
-                });
+                sync.fs.deleteDoc(ref)
+                    .then(() => setSyncStatus('Saved to cloud.', 'ok'))
+                    .catch((err) => {
+                        console.warn('Cloud delete failed; removed locally.', err);
+                        queueTopicDelete(id);
+                        setSyncStatus('Cloud delete failed - will retry.', 'error');
+                    });
             } catch (err) {
                 console.warn('Cloud delete failed; removed locally.', err);
+                queueTopicDelete(id);
             }
         }
 
